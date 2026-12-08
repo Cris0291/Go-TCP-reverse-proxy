@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -14,9 +15,8 @@ const (
 )
 
 func ConnectionHandler(client net.Conn, server net.Conn) error {
-	errCh1 := make(chan error)
-	errCh2 := make(chan error)
-	var err error
+	var err1 error
+	var err2 error
 
 	var wg sync.WaitGroup
 
@@ -26,7 +26,13 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 
 		_, err := io.Copy(server, client)
 		if err != nil {
-			errCh1 <- err
+			err1 = err
+		}
+
+		if err1 != nil {
+			client.Close()
+			server.Close()
+			return
 		}
 
 		tcpConn, ok := server.(*net.TCPConn)
@@ -41,7 +47,13 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 
 		_, err := io.Copy(client, server)
 		if err != nil {
-			errCh2 <- err
+			err2 = err
+		}
+
+		if err2 != nil {
+			client.Close()
+			server.Close()
+			return
 		}
 
 		tcpConn, ok := client.(*net.TCPConn)
@@ -51,16 +63,15 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 		}
 	}()
 
-	select {
-	case err = <-errCh1:
-		client.Close()
-		server.Close()
-	case err = <-errCh2:
-		client.Close()
-		server.Close()
-	}
-
 	wg.Wait()
 
-	return err
+	if err1 != nil && !errors.Is(err1, net.ErrClosed) {
+		return err1
+	}
+
+	if err2 != nil && !errors.Is(err2, net.ErrClosed) {
+		return err2
+	}
+
+	return nil
 }
