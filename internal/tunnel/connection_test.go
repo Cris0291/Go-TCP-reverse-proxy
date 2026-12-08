@@ -12,40 +12,45 @@ func TestConnectionHandler(t *testing.T) {
 	// Arrange
 	test := "Hello World"
 
-	test_client, proxy_server, err := createConnectionPair()
+	testClient, proxy_server, err := createConnectionPair()
 	if err != nil {
 		t.Fatalf("client-proxy connection could not be established returned an error: %v", err)
 	}
 
-	test_server, proxy_client, err := createConnectionPair()
+	testServer, proxy_client, err := createConnectionPair()
 	if err != nil {
 		t.Fatalf("proxy-server connection could not be established returned an error: %v", err)
 	}
 
 	// Act
-	test_client.Write([]byte(test))
+	_, err = testClient.Write([]byte(test))
+	if err != nil {
+		t.Fatalf("client could not write data returned an error: %v", err)
+	}
+	tcpConn, ok := testClient.(*net.TCPConn)
+	if ok {
+		tcpConn.CloseWrite()
+	}
 
 	go func() {
-		buf := make([]byte, 15)
-
-		_, err := io.ReadAll(test_server)
+		buf, err := io.ReadAll(testServer)
 		if err != nil {
 			t.Errorf("test server could not read message returned an error: %v", err)
 			return
 		}
 
-		for total := 0; total < len(buf); {
-			n, err := test_server.Write(buf)
-			total += n
-
-			if err != nil {
-				t.Errorf("test server could not read message returned an error: %v", err)
-				return
-			}
+		_, err = testServer.Write(buf)
+		if err != nil {
+			t.Errorf("test server could not read message returned an error: %v", err)
+			return
+		}
+		tcpConn, ok := testServer.(*net.TCPConn)
+		if ok {
+			tcpConn.CloseWrite()
 		}
 	}()
 
-	done, errCh1, errCh2 := tunnel.ConnectionHandler(proxy_client, proxy_server)
+	err = tunnel.ConnectionHandler(proxy_server, proxy_client)
 
 	data, err := io.ReadAll(test_client)
 	if err != nil {
