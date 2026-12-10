@@ -7,14 +7,10 @@ import (
 	"sync"
 )
 
-type ConnectionType int
-
-const (
-	ClientConnection ConnectionType = 0
-	ServerConnection ConnectionType = 1
-)
-
 func ConnectionHandler(client net.Conn, server net.Conn) error {
+	defer client.Close()
+	defer server.Close()
+
 	var err1 error
 	var err2 error
 
@@ -24,10 +20,7 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 	go func() {
 		defer wg.Done()
 
-		_, err := io.Copy(server, client)
-		if err != nil {
-			err1 = err
-		}
+		_, err1 = io.Copy(server, client)
 
 		if err1 != nil {
 			client.Close()
@@ -45,10 +38,7 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 	go func() {
 		defer wg.Done()
 
-		_, err := io.Copy(client, server)
-		if err != nil {
-			err2 = err
-		}
+		_, err2 = io.Copy(client, server)
 
 		if err2 != nil {
 			client.Close()

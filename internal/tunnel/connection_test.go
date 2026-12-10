@@ -1,6 +1,7 @@
 package tunnel_test
 
 import (
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -8,16 +9,16 @@ import (
 	"github.com/Cris0291/myproxy/internal/tunnel"
 )
 
-func TestConnectionHandler(t *testing.T) {
+func TestHalfClosed(t *testing.T) {
 	// Arrange
 	test := "Hello World"
 
-	testClient, proxy_server, err := createConnectionPair()
+	testClient, proxyServer, err := createConnectionPair()
 	if err != nil {
 		t.Fatalf("client-proxy connection could not be established returned an error: %v", err)
 	}
 
-	testServer, proxy_client, err := createConnectionPair()
+	proxyClient, testServer, err := createConnectionPair()
 	if err != nil {
 		t.Fatalf("proxy-server connection could not be established returned an error: %v", err)
 	}
@@ -41,7 +42,7 @@ func TestConnectionHandler(t *testing.T) {
 
 		_, err = testServer.Write(buf)
 		if err != nil {
-			t.Errorf("test server could not read message returned an error: %v", err)
+			t.Errorf("test server could not write message returned an error: %v", err)
 			return
 		}
 		tcpConn, ok := testServer.(*net.TCPConn)
@@ -50,33 +51,97 @@ func TestConnectionHandler(t *testing.T) {
 		}
 	}()
 
-	err = tunnel.ConnectionHandler(proxy_server, proxy_client)
+	err = tunnel.ConnectionHandler(proxyServer, proxyClient)
+	if err != nil {
+		t.Errorf("there was a problem with tunnel connections returned an error: %v", err)
+	}
 
-	data, err := io.ReadAll(test_client)
+	data, err := io.ReadAll(testClient)
 	if err != nil {
 		t.Fatalf("client read returned an error: %v", err)
 	}
 	res := string(data)
 
 	// Assert
-	for {
-		select {
-		case err := <-errCh1:
-			t.Fatalf("proxy server-client returned an error: %v", err)
-		case err := <-errCh2:
-			t.Fatalf("proxy client-server returned an error: %v", err)
-		case <-done:
-			select {
-			case err := <-errCh1:
-				t.Fatalf("proxy server-client after done returned an error: %v", err)
-			case err := <-errCh2:
-				t.Fatalf("proxy cleint-server after done returned an error: %v", err)
-			default:
-				if res != test {
-					t.Fatalf("test failed waht client read is not the same that it sent")
-				}
-			}
+	if res != test {
+		t.Errorf("res %q, test %q", res, test)
+	}
+
+	_, err = io.ReadAll(proxyClient)
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("proxy client was not closed corretly returned an error: %v", err)
+	}
+
+	_, err = io.ReadAll(proxyServer)
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
+	}
+}
+
+func TestReset(t *testing.T) {
+	// Arrange
+	test := "Hello World"
+
+	testClient, proxyServer, err := createConnectionPair()
+	if err != nil {
+		t.Fatalf("client-proxy connection could not be established returned an error: %v", err)
+	}
+
+	proxyClient, testServer, err := createConnectionPair()
+	if err != nil {
+		t.Fatalf("proxy-server connection could not be established returned an error: %v", err)
+	}
+
+	go func() {
+		err = tunnel.ConnectionHandler(proxyServer, proxyClient)
+		if err != nil {
+			t.Errorf("there was a problem with tunnel connections returned an error: %v", err)
 		}
+	}()
+
+	// Act
+	_, err = testClient.Write([]byte(test))
+	if err != nil {
+		t.Fatalf("client could not write data returned an error: %v", err)
+	}
+
+	go func() {
+		buf, err := io.ReadAll(testServer)
+		if err != nil {
+			t.Errorf("test server could not read message returned an error: %v", err)
+			return
+		}
+
+		_, err = testServer.Write(buf)
+		if err != nil {
+			t.Errorf("test server could not write message returned an error: %v", err)
+			return
+		}
+		tcpConn, ok := testServer.(*net.TCPConn)
+		if ok {
+			tcpConn.CloseWrite()
+		}
+	}()
+
+	data, err := io.ReadAll(testClient)
+	if err != nil {
+		t.Fatalf("client read returned an error: %v", err)
+	}
+	res := string(data)
+
+	// Assert
+	if res != test {
+		t.Errorf("res %q, test %q", res, test)
+	}
+
+	_, err = io.ReadAll(proxyClient)
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("proxy client was not closed corretly returned an error: %v", err)
+	}
+
+	_, err = io.ReadAll(proxyServer)
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
 	}
 }
 
