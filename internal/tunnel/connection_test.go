@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Cris0291/myproxy/internal/tunnel"
 )
@@ -80,7 +82,10 @@ func TestHalfClosed(t *testing.T) {
 
 func TestReset(t *testing.T) {
 	// Arrange
+	resChannel := make(chan error, 1)
+	var resErr error
 	test := "Hello World"
+	payload := make([]byte, len(test))
 
 	testClient, proxyServer, err := createConnectionPair()
 	if err != nil {
@@ -93,10 +98,8 @@ func TestReset(t *testing.T) {
 	}
 
 	go func() {
-		err = tunnel.ConnectionHandler(proxyServer, proxyClient)
-		if err != nil {
-			t.Errorf("there was a problem with tunnel connections returned an error: %v", err)
-		}
+		resErr = tunnel.ConnectionHandler(proxyServer, proxyClient)
+		resChannel <- resErr
 	}()
 
 	// Act
@@ -106,42 +109,28 @@ func TestReset(t *testing.T) {
 	}
 
 	go func() {
-		buf, err := io.ReadAll(testServer)
+		_, err := io.ReadFull(testServer, payload)
 		if err != nil {
 			t.Errorf("test server could not read message returned an error: %v", err)
 			return
 		}
-
-		_, err = testServer.Write(buf)
-		if err != nil {
-			t.Errorf("test server could not write message returned an error: %v", err)
+		tcpConn, ok := testServer.(*net.TCPConn)
+		if !ok {
+			t.Errorf("net.Conn implementation is not net.TcpConn")
 			return
 		}
-		tcpConn, ok := testServer.(*net.TCPConn)
-		if ok {
-			tcpConn.CloseWrite()
-		}
+		tcpConn.SetLinger(0)
+		tcpConn.Close()
 	}()
 
-	data, err := io.ReadAll(testClient)
-	if err != nil {
-		t.Fatalf("client read returned an error: %v", err)
-	}
-	res := string(data)
-
 	// Assert
-	if res != test {
-		t.Errorf("res %q, test %q", res, test)
-	}
-
-	_, err = io.ReadAll(proxyClient)
-	if !errors.Is(err, net.ErrClosed) {
-		t.Errorf("proxy client was not closed corretly returned an error: %v", err)
-	}
-
-	_, err = io.ReadAll(proxyServer)
-	if !errors.Is(err, net.ErrClosed) {
-		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
+	select {
+	case err := <-resChannel:
+		if err == nil || !errors.Is(err, syscall.ECONNRESET) {
+			t.Errorf("proxy tunnel did not return correct error returned an error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("handler did not returned")
 	}
 }
 
