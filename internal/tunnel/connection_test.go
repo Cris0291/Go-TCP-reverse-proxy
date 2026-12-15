@@ -1,8 +1,10 @@
 package tunnel_test
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"syscall"
 	"testing"
@@ -136,8 +138,13 @@ func TestReset(t *testing.T) {
 
 func Test1MBHalfClosed(t *testing.T) {
 	// Arrange
-	test := createLargeString(2000)
-	chanErr := make(chan error)
+	test, err := createLargeString(2 << 20)
+	if err != nil {
+		t.Fatalf("test string could not be created returned an error: %v", err)
+	}
+
+	chanErr := make(chan error, 1)
+	var resErr error
 
 	testClient, proxyServer, err := createConnectionPair()
 	if err != nil {
@@ -150,19 +157,9 @@ func Test1MBHalfClosed(t *testing.T) {
 	}
 
 	go func() {
-		err = tunnel.ConnectionHandler(proxyServer, proxyClient)
-		chanErr <- err
+		resErr = tunnel.ConnectionHandler(proxyServer, proxyClient)
+		chanErr <- resErr
 	}()
-
-	// Act
-	_, err = testClient.Write([]byte(test))
-	if err != nil {
-		t.Fatalf("client could not write data returned an error: %v", err)
-	}
-	tcpConn, ok := testClient.(*net.TCPConn)
-	if ok {
-		tcpConn.CloseWrite()
-	}
 
 	go func() {
 		buf, err := io.ReadAll(testServer)
@@ -184,6 +181,16 @@ func Test1MBHalfClosed(t *testing.T) {
 		tcpConn.CloseWrite()
 	}()
 
+	// Act
+	_, err = testClient.Write([]byte(test))
+	if err != nil {
+		t.Fatalf("client could not write data returned an error: %v", err)
+	}
+	tcpConn, ok := testClient.(*net.TCPConn)
+	if ok {
+		tcpConn.CloseWrite()
+	}
+
 	data, err := io.ReadAll(testClient)
 	if err != nil {
 		t.Fatalf("client read returned an error: %v", err)
@@ -204,13 +211,22 @@ func Test1MBHalfClosed(t *testing.T) {
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
 	}
+
+	select {
+	case err := <-chanErr:
+		if err != nil {
+			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("handler did not returned")
+	}
 }
 
 func TestEcho(t *testing.T) {
 	// Arrange
-	size := 2000
-	test := createLargeString(size)
-	chanErr := make(chan error)
+	test := "hello world"
+	chanErr := make(chan error, 1)
+	var resErr error
 
 	testClient, proxyServer, err := createConnectionPair()
 	if err != nil {
@@ -223,19 +239,21 @@ func TestEcho(t *testing.T) {
 	}
 
 	go func() {
-		err = tunnel.ConnectionHandler(proxyServer, proxyClient)
-		chanErr <- err
+		resErr = tunnel.ConnectionHandler(proxyServer, proxyClient)
+		chanErr <- resErr
 	}()
 
 	// Act
-	_, err = testClient.Write([]byte(test))
-	if err != nil {
-		t.Fatalf("client could not write data returned an error: %v", err)
-	}
-	tcpConn, ok := testClient.(*net.TCPConn)
-	if ok {
-		tcpConn.CloseWrite()
-	}
+	go func() {
+		_, err = testClient.Write([]byte(test))
+		if err != nil {
+			t.Errorf("client could not write data returned an error: %v", err)
+		}
+		tcpConn, ok := testClient.(*net.TCPConn)
+		if ok {
+			tcpConn.CloseWrite()
+		}
+	}()
 
 	go func() {
 		_, err := io.Copy(testServer, testServer)
@@ -272,6 +290,14 @@ func TestEcho(t *testing.T) {
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
 	}
+	select {
+	case err := <-chanErr:
+		if err != nil {
+			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("handler did not returned")
+	}
 }
 
 func createConnectionPair() (net.Conn, net.Conn, error) {
@@ -293,11 +319,17 @@ func createConnectionPair() (net.Conn, net.Conn, error) {
 	return clientConn, serverConn, nil
 }
 
-func createLargeString(size int) string {
-	var res string
-	for range size {
-		res += "a"
+func createLargeString(size int) (string, error) {
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := make([]byte, size)
+
+	for i := range b {
+		num, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
+		if err != nil {
+			return "", err
+		}
+		b[i] = charset[num.Int64()]
 	}
 
-	return res
+	return string(b), nil
 }
