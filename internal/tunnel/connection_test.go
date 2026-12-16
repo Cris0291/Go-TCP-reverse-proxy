@@ -202,6 +202,15 @@ func Test1MBHalfClosed(t *testing.T) {
 		t.Errorf("res %q, test %q", res, test)
 	}
 
+	select {
+	case err := <-chanErr:
+		if err != nil {
+			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("handler did not returned")
+	}
+
 	_, err = io.ReadAll(proxyClient)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy client was not closed corretly returned an error: %v", err)
@@ -211,20 +220,15 @@ func Test1MBHalfClosed(t *testing.T) {
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
 	}
-
-	select {
-	case err := <-chanErr:
-		if err != nil {
-			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("handler did not returned")
-	}
 }
 
 func TestEcho(t *testing.T) {
 	// Arrange
-	test := "hello world"
+	test, err := createLargeString(2 << 20)
+	if err != nil {
+		t.Fatalf("test string could not be created returned an error: %v", err)
+	}
+
 	chanErr := make(chan error, 1)
 	var resErr error
 
@@ -245,14 +249,16 @@ func TestEcho(t *testing.T) {
 
 	// Act
 	go func() {
-		_, err = testClient.Write([]byte(test))
+		_, err := testClient.Write([]byte(test))
 		if err != nil {
 			t.Errorf("client could not write data returned an error: %v", err)
 		}
 		tcpConn, ok := testClient.(*net.TCPConn)
-		if ok {
-			tcpConn.CloseWrite()
+		if !ok {
+			t.Errorf("net.Conn implementation is not net.TcpConn")
+			return
 		}
+		tcpConn.CloseWrite()
 	}()
 
 	go func() {
@@ -281,6 +287,15 @@ func TestEcho(t *testing.T) {
 		t.Errorf("res %q, test %q", res, test)
 	}
 
+	select {
+	case err := <-chanErr:
+		if err != nil {
+			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("handler did not returned")
+	}
+
 	_, err = io.ReadAll(proxyClient)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy client was not closed corretly returned an error: %v", err)
@@ -289,14 +304,6 @@ func TestEcho(t *testing.T) {
 	_, err = io.ReadAll(proxyServer)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("proxy server was not closed correctly returned an error: %v", err)
-	}
-	select {
-	case err := <-chanErr:
-		if err != nil {
-			t.Errorf("proxy tunnel did not return correctly returned an error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("handler did not returned")
 	}
 }
 
