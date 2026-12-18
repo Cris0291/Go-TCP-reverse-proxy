@@ -1,8 +1,9 @@
 package orchestrator
 
 import (
-	"fmt"
-	"net"	
+	"errors"
+	"net"
+
 	tunnel "github.com/Cris0291/myproxy/internal/tunnel"
 )
 
@@ -26,34 +27,39 @@ type PairConn struct {
 }
 
 type Orchestrator struct {
-	serverIp     string
-	serverPort   string
+	serverIp   string
+	serverPort string
 }
 
-func (orchestrator *Orchestrator) InitLoop() {
-	listener, err := net.Listen("tcp", orchestrator.proxyPort)
-	if err != nil {
-		return fmt.Errorf("client connection could not be established: %w", err)
-	}
-
-	go func(){
-		for{
-			clientConn, err := listener.Accept()
-			if err != nil{
-				
-			}
-			go orchestrator.Connect()
+func (orchestrator *Orchestrator) AcceptConnections(listener net.Listener) error {
+	for {
+		proxyServer, err := listener.Accept()
+		if err != nil && !errors.Is(err, net.ErrClosed) {
+			return err
+		} else if err != nil && errors.Is(err, net.ErrClosed) {
+			return nil
 		}
-	}()
+
+		go orchestrator.Connect(proxyServer)
+	}
 }
 
-func (orchestrator *Orchestrator) Connet(proxyServer net.Conn) error {
-	serverConn, err := net.Dial("tcp", serverAddress)
+func (orchestrator *Orchestrator) Connect(proxyServer net.Conn) error {
+	proxyClient, err := net.Dial("tcp", serverAddress)
 	if err != nil {
-		return fmt.Errorf("server connection could not be established: %w", err)
+		orchestrator.CloseConnectionOnFailureHelper(proxyClient)
 	}
 
 	tunnel.ConnectionHandler(clientConn, serverConn)
 }
 
-func (orchestrator *Orchestrator) A 
+func (orchestrator *Orchestrator) CloseConnectionOnFailureHelper(conn net.Conn) {
+	tcpConn, ok := conn.(*net.TCPConn)
+	if ok {
+		tcpConn.SetLinger(0)
+		tcpConn.Close()
+	} else {
+		tcpConn.Close()
+		// log somewhere
+	}
+}
