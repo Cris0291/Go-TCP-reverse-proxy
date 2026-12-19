@@ -27,7 +27,7 @@ type PairConn struct {
 }
 
 type Orchestrator struct {
-	serverIp   string
+	serverIP   string
 	serverPort string
 }
 
@@ -44,13 +44,13 @@ func (orchestrator *Orchestrator) AcceptConnections(listener net.Listener) error
 	}
 }
 
-func (orchestrator *Orchestrator) Connect(proxyServer net.Conn) error {
-	proxyClient, err := net.Dial("tcp", serverAddress)
+func (orchestrator *Orchestrator) Connect(proxyServer net.Conn) {
+	proxyClient, err := net.Dial("tcp", orchestrator.serverIP)
 	if err != nil {
 		orchestrator.CloseConnectionOnFailureHelper(proxyClient)
 	}
 
-	tunnel.ConnectionHandler(clientConn, serverConn)
+	tunnel.ConnectionHandler(proxyServer, proxyClient)
 }
 
 func (orchestrator *Orchestrator) CloseConnectionOnFailureHelper(conn net.Conn) {
@@ -59,7 +59,7 @@ func (orchestrator *Orchestrator) CloseConnectionOnFailureHelper(conn net.Conn) 
 		tcpConn.SetLinger(0)
 		tcpConn.Close()
 	} else {
-		tcpConn.Close()
+		conn.Close()
 		// log somewhere
 	}
 }

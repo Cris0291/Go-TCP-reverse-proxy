@@ -7,6 +7,27 @@ import (
 	"sync"
 )
 
+func connectionFailureHelper(clientConn net.Conn, serverConn net.Conn) {
+	tcpConn1, ok1 := clientConn.(*net.TCPConn)
+	tcpConn2, ok2 := serverConn.(*net.TCPConn)
+
+	if ok1 {
+		tcpConn1.SetLinger(0)
+		tcpConn1.Close()
+	} else {
+		clientConn.Close()
+		// log somewhere
+	}
+
+	if ok2 {
+		tcpConn2.SetLinger(0)
+		tcpConn2.Close()
+	} else {
+		serverConn.Close()
+		// log somewhere
+	}
+}
+
 func ConnectionHandler(client net.Conn, server net.Conn) error {
 	defer client.Close()
 	defer server.Close()
@@ -23,8 +44,12 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 		_, err1 = io.Copy(server, client)
 
 		if err1 != nil {
-			client.Close()
-			server.Close()
+			if errors.Is(err1, net.ErrClosed) {
+				client.Close()
+				server.Close()
+			} else {
+				connectionFailureHelper(client, server)
+			}
 			return
 		}
 
@@ -41,8 +66,12 @@ func ConnectionHandler(client net.Conn, server net.Conn) error {
 		_, err2 = io.Copy(client, server)
 
 		if err2 != nil {
-			client.Close()
-			server.Close()
+			if errors.Is(err1, net.ErrClosed) {
+				client.Close()
+				server.Close()
+			} else {
+				connectionFailureHelper(client, server)
+			}
 			return
 		}
 
